@@ -94,7 +94,7 @@ async def _run_task(
     skills_dir: str | None = None,
 ) -> dict:
     from agentscope.message import Msg
-    from ..agents.react_agent import QwenPawAgent
+    from ..agents import QwenPawAgent
 
     agent_config.running.max_iters = max_iters
 

@@ -24,6 +24,8 @@ __all__ = ["QwenPawAgent", "create_model_and_formatter"]
 def __getattr__(name: str):
     """Lazy load heavy imports."""
     if name == "QwenPawAgent":
+        import qwenpaw.extensions.hermes_auto_skill.bootstrap  # noqa: F401
+
         from .react_agent import QwenPawAgent
 
         return QwenPawAgent

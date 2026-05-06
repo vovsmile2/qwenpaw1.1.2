@@ -1,0 +1,159 @@
+﻿# Hermes 自动沉淀技能（扩展包方案）· 变更 diff 摘要
+# 生成方式（仓库根目录）: git add -N QwenPaw-1.1.2/ 后分别导出修改与新增列表
+# 关联文档: doc/hermes-auto-skill/修改清单.md
+#
+# ==============================================================================
+# 第一章节：修改（既有文件的完整 unified diff）
+# ==============================================================================
+# 以下仅包含对「已存在于 Hermes 接入前基线」中的文件的改动，便于逐行审阅。
+#
+
+diff --git a/QwenPaw-1.1.2/src/qwenpaw/agents/__init__.py b/QwenPaw-1.1.2/src/qwenpaw/agents/__init__.py
+index ede9a60..260152c 100644
+--- a/QwenPaw-1.1.2/src/qwenpaw/agents/__init__.py
++++ b/QwenPaw-1.1.2/src/qwenpaw/agents/__init__.py
+@@ -24,6 +24,8 @@ __all__ = ["QwenPawAgent", "create_model_and_formatter"]
+ def __getattr__(name: str):
+     """Lazy load heavy imports."""
+     if name == "QwenPawAgent":
++        import qwenpaw.extensions.hermes_auto_skill.bootstrap  # noqa: F401
++
+         from .react_agent import QwenPawAgent
+ 
+         return QwenPawAgent
+diff --git a/QwenPaw-1.1.2/src/qwenpaw/app/runner/runner.py b/QwenPaw-1.1.2/src/qwenpaw/app/runner/runner.py
+index 71b02b9..aeab41b 100644
+--- a/QwenPaw-1.1.2/src/qwenpaw/app/runner/runner.py
++++ b/QwenPaw-1.1.2/src/qwenpaw/app/runner/runner.py
+@@ -33,7 +33,10 @@ from .mission_dispatch import (
+ from .session import SafeJSONSession
+ from .utils import build_env_context
+ from ..channels.schema import DEFAULT_CHANNEL
+-from ...agents.react_agent import QwenPawAgent
++from ...agents import QwenPawAgent
++from ...extensions.hermes_auto_skill.runner_hook import (
++    schedule_skill_auto_evolution_after_turn,
++)
+ from ...exceptions import convert_model_exception
+ from ...agents.utils.file_handling import (
+     read_text_file_with_encoding_fallback,
+@@ -654,6 +657,12 @@ class AgentRunner(Runner):
+                 ):
+                     yield msg, last
+ 
++            await schedule_skill_auto_evolution_after_turn(
++                self,
++                agent,
++                agent_config,
++            )
++
+         except asyncio.CancelledError as exc:
+             logger.info(f"query_handler: {session_id} cancelled!")
+             if agent is not None:
+diff --git a/QwenPaw-1.1.2/src/qwenpaw/cli/task_cmd.py b/QwenPaw-1.1.2/src/qwenpaw/cli/task_cmd.py
+index 4877a20..681b587 100644
+--- a/QwenPaw-1.1.2/src/qwenpaw/cli/task_cmd.py
++++ b/QwenPaw-1.1.2/src/qwenpaw/cli/task_cmd.py
+@@ -94,7 +94,7 @@ async def _run_task(
+     skills_dir: str | None = None,
+ ) -> dict:
+     from agentscope.message import Msg
+-    from ..agents.react_agent import QwenPawAgent
++    from ..agents import QwenPawAgent
+ 
+     agent_config.running.max_iters = max_iters
+ 
+diff --git a/QwenPaw-1.1.2/src/qwenpaw/config/config.py b/QwenPaw-1.1.2/src/qwenpaw/config/config.py
+index 608b8a4..e599f3d 100644
+--- a/QwenPaw-1.1.2/src/qwenpaw/config/config.py
++++ b/QwenPaw-1.1.2/src/qwenpaw/config/config.py
+@@ -710,6 +710,46 @@ class AgentsRunningConfig(BaseModel):
+         ),
+     )
+ 
++    skill_auto_evolution_enabled: bool = Field(
++        default=True,
++        description=(
++            "After each user turn completes, run a background skill "
++            "reviewer (skills_list / skill_view / skill_manage) on a copy "
++            "of the session memory."
++        ),
++    )
++    skill_auto_evolution_max_iters: int = Field(
++        default=8,
++        ge=1,
++        le=64,
++        description=(
++            "Max ReAct iterations for the background skill evolution agent."
++        ),
++    )
++    skill_auto_evolution_max_history_messages: int = Field(
++        default=80,
++        ge=1,
++        le=500,
++        description="Max session messages passed to the skill reviewer.",
++    )
++    skill_auto_evolution_min_tool_calls: int = Field(
++        default=10,
++        ge=0,
++        le=500,
++        description=(
++            "Minimum number of tool calls required in the reviewed history "
++            "before triggering background skill evolution. 0 disables this "
++            "threshold."
++        ),
++    )
++    skill_auto_evolution_reload: bool = Field(
++        default=True,
++        description=(
++            "Reload the agent after skill mutations so new skills register "
++            "in the toolkit."
++        ),
++    )
++
+     @property
+     def memory_compact_reserve(self) -> int:
+         """Memory compact reserve size (tokens)."""
+@@ -1161,6 +1201,24 @@ def _default_builtin_tools() -> Dict[str, BuiltinToolConfig]:
+             description="Check the status of a background agent task",
+             icon="⏳",
+         ),
++        "skills_list": BuiltinToolConfig(
++            name="skills_list",
++            enabled=True,
++            description="List workspace skills (Hermes-style procedural memory)",
++            icon="📚",
++        ),
++        "skill_view": BuiltinToolConfig(
++            name="skill_view",
++            enabled=True,
++            description="Read SKILL.md or supporting files for a skill",
++            icon="🔎",
++        ),
++        "skill_manage": BuiltinToolConfig(
++            name="skill_manage",
++            enabled=True,
++            description="Create, patch, or delete workspace skills",
++            icon="🛠️",
++        ),
+     }
+ 
+ 
+
+#
+# ==============================================================================
+# 第二章节：新增文件（仅路径列表）
+# ==============================================================================
+# 下列为本次新增文件路径（每行一条）。完整实现见源码树；若需某文件全文 diff，可执行：
+#   git diff --no-color HEAD -- <路径>
+# （在已将文件纳入版本管理的前提下）
+
+QwenPaw-1.1.2/src/qwenpaw/extensions/__init__.py
+QwenPaw-1.1.2/src/qwenpaw/extensions/hermes_auto_skill/__init__.py
+QwenPaw-1.1.2/src/qwenpaw/extensions/hermes_auto_skill/agent_extension.py
+QwenPaw-1.1.2/src/qwenpaw/extensions/hermes_auto_skill/bootstrap.py
+QwenPaw-1.1.2/src/qwenpaw/extensions/hermes_auto_skill/prompt_extra.py
+QwenPaw-1.1.2/src/qwenpaw/extensions/hermes_auto_skill/runner_hook.py
+QwenPaw-1.1.2/src/qwenpaw/extensions/hermes_auto_skill/skill_evolution.py
+QwenPaw-1.1.2/src/qwenpaw/extensions/hermes_auto_skill/skill_tools.py
+QwenPaw-1.1.2/tests/unit/extensions/test_hermes_auto_skill.py
